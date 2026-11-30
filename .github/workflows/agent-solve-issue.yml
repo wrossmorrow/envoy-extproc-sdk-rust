@@ -1,0 +1,56 @@
+name: Agent Solve Issue
+
+on:
+  workflow_dispatch:
+    inputs:
+      issue_number:
+        description: GitHub issue number to implement and open a PR for
+        required: true
+        type: string
+      branch:
+        description: Target branch name (defaults to bot/issue-<issue_number>)
+        required: false
+        type: string
+        default: ""
+      extra_instructions:
+        description: Optional extra guidance appended to the agent prompt
+        required: false
+        type: string
+        default: ""
+  issue_comment:
+    types: [created]
+
+# Least-privilege permissions required by reusable-solve-issue.yml@v0.1.3:
+# - contents: read is intentional: branch pushes and PR creation authenticate via
+#   the author runner's credentials rather than the workflow's GITHUB_TOKEN.
+# - issues: write is required to post status comments and update issue labels.
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: agent-solve-issue-${{ inputs.issue_number || github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  solve:
+    name: "Solve Issue #${{ inputs.issue_number || github.event.issue.number }}"
+    if: >-
+      ${{
+        github.event_name == 'workflow_dispatch' ||
+        (
+          github.event_name == 'issue_comment' &&
+          !github.event.issue.pull_request &&
+          contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association) &&
+          startsWith(github.event.comment.body, '/solve')
+        )
+      }}
+    uses: wrossmorrow/github-agent-runner/.github/workflows/reusable-solve-issue.yml@v0.1.3
+    with:
+      runner: envoy-extproc-sdk-rust-author
+      issue-number: ${{ format('{0}', inputs.issue_number || github.event.issue.number) }}
+      event-name: ${{ github.event_name }}
+      target-branch: ${{ inputs.branch || '' }}
+      extra-instructions: ${{ inputs.extra_instructions || '' }}
+      comment-body: ${{ github.event.comment.body || '' }}
+      verify-command: just all

@@ -1,0 +1,72 @@
+name: Agent Review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths-ignore:
+      - '**/*.md'
+      - 'LICENSE'
+      - '.gitignore'
+      - 'docs/**'
+
+# Least-privilege permissions required by reusable-review.yml@v0.1.3:
+# - contents: read is required to check out and inspect the PR diff.
+# - pull-requests: write is required to submit inline review comments and verdicts.
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: agent-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    if: >-
+      ${{
+        !github.event.pull_request.draft &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        github.actor != 'dependabot[bot]' &&
+        github.actor != 'renovate[bot]' &&
+        !contains(github.event.pull_request.labels.*.name, 'skip-agent-review') &&
+        !contains(github.event.pull_request.title, '[skip agent-review]') &&
+        !contains(github.event.pull_request.title, '[skip review]')
+      }}
+    uses: wrossmorrow/github-agent-runner/.github/workflows/reusable-review.yml@v0.1.3
+    with:
+      runner: envoy-extproc-sdk-rust-review
+      instructions: |
+        Review the PR diff against ${{ github.base_ref }}.
+        Deterministic checks (cargo fmt --check, cargo check --all-targets,
+        cargo clippy --all-targets -- -D warnings, cargo test --lib, and Docker
+        Compose integration tests) already run in CI—do NOT spend turns
+        repeating style or formatting nits.
+
+        Focus strictly on HIGH-SIGNAL issues:
+        1. Envoy `ext_proc` v3 protocol & wire invariants:
+           - Verify `ProcessingResponse` phase typing, `HeaderValueOption.append` vs
+             `append_action` semantics, `observability_mode` response suppression,
+             `clear_route_cache`, `mode_override` phase validation, `dynamic_metadata`,
+             `override_message_timeout`, and zero `spurious_msgs_received`.
+        2. Async/gRPC streaming, cancellation & concurrency:
+           - Check for graceful `codes.Canceled` handling without error-metric inflation,
+             lock-across-await or deadlock hazards, and cross-phase `RequestContext` state
+             leakage or missing resets.
+        3. Runtime safety, error handling & workflow security:
+           - Flag panics from `unwrap`/`expect` or UTF-8 byte slicing on untrusted wire data,
+             unhandled error drops, and secret or token leaks in CI or test harnesses.
+
+        Do NOT report:
+        - Missing unit tests or test coverage gaps unless an essential protocol or safety invariant is completely untested.
+        - Missing documentation or doc-comment nits.
+        - Theoretical input sanitization nits unless externally triggerable over gRPC/HTTP.
+
+        Severity rules:
+        - `error`: Only for concrete logic bugs, runtime panics, protocol/wire violations, or security/token leaks.
+        - `warning`: Plausible race conditions, cancellation edge cases, or state-loss bugs that can occur in normal operation.
+        - Do NOT emit `info`-level findings for documentation, style, or hypothetical future improvements.
+
+        For small, locally verified fixes inside a single diff hunk, you may include a
+        "suggestion" (and optional "startLine" < "line") on the inline comment.
+      fail-on: error
+      output: suggest
