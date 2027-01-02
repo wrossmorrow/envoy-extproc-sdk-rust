@@ -18,7 +18,7 @@ path = "src/bin/sync-versions.rs"
 
 [dependencies]
 envoy_extproc_sdk = { path = ".." }
-envoy-types = "0.7.7"
+envoy-types = "0.8.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_yaml = "0.9"
